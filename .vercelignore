@@ -1,0 +1,7 @@
+.env*
+.cache
+.next
+out
+node_modules
+test-results
+public/runtime

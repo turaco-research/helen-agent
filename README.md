@@ -1,0 +1,89 @@
+# Call Helen
+
+Helen is a two-minute voice preview in Cameroon Pidgin English. Tap **Call Helen**, allow microphone access and speak after the greeting. Interrupt or mute at any time. To correct a misheard phrase, open captions, tap the pencil, edit the words and confirm. **Call history → Forget conversation** clears the saved transcript.
+
+## Models and runtime
+
+| Step | Model or library | Where it runs |
+| --- | --- | --- |
+| Speech to text | [turaco-research/turaco-asr-wes-base](https://huggingface.co/turaco-research/turaco-asr-wes-base), Whisper Base fine-tuned for Cameroon Pidgin, ONNX Q8 | Browser CPU via Transformers.js and WebAssembly in [recognize.ts](workers/recognize.ts). The app serves weights from `public/models`. |
+| Conversation | `openai/gpt-oss-20b` or `openai/gpt-oss-120b` | Groq receives text through the server-side [Next.js route](app/api/helen/route.ts). Only that route reads the API key. |
+| Text to speech | [turaco-research/turaco-fako-tts-wes](https://huggingface.co/turaco-research/turaco-fako-tts-wes), Q8, voice `fako-01` | [Voice worker](workers/voice.ts) in the browser with Phonon. Weights download on first use. |
+| Expressions | [visi-react](https://github.com/joshkim456/visi) | [Face component](app/face.tsx) in the browser. All 11 feelings have matching gestures. |
+
+Speech processing is local. A connection is still required for model downloads and generated replies.
+
+## Run locally
+
+Use Node.js 24 and npm. From the project directory, create a local configuration on first setup.
+
+```sh
+cp .env.example .env.local
+```
+
+Set `GROQ_API_KEY` in `.env.local` using [your developer key](https://console.groq.com/keys). Keep this file private. Callers need only the app link.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [the local app](http://127.0.0.1:3000). A microphone requires localhost or HTTPS. The first call loads about 280 MB, so Wi-Fi helps. Later calls reuse speech files when browser storage is available. The call clock starts after loading. **About Helen → Hear Helen** plays a four-second sample without a microphone or the large model download.
+
+## Deploy on Vercel
+
+1. Import the directory containing this README as a Next.js project. Include `public/models` with both ONNX files. The archive excludes the private key, caches and generated runtime. Vercel runs the build configured in `vercel.json`.
+2. In **Project Settings → Environment Variables**, create a **Secret** named `GROQ_API_KEY` for Production. Use a new [Groq key](https://console.groq.com/keys) and revoke any exposed key. Add a separate Preview value if preview deployments need calls. Deploy again after changing a value.
+3. Before inviting the public, configure a [Vercel Firewall rate limit](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) for POST requests to `/api/helen`. Start with 6 requests per minute per IP, then adjust for shared networks. Test a real phone and a desktop call on the HTTPS deployment.
+
+[Vercel Secrets](https://vercel.com/docs/environment-variables/sensitive-environment-variables) stay on the server when used in the function. A [NEXT_PUBLIC_ variable](https://nextjs.org/docs/app/guides/environment-variables) would ship the key to visitors. Keep the private name. A static export alone cannot protect a shared key.
+
+## What runs where
+
+- Browser audio capture uses an AudioWorklet, pre-roll, automatic speech detection, 700 ms of silence to end a turn and a 20-second turn cap. A worker resamples to 16 kHz and runs Turaco ASR on the CPU. Longer turns get local interim captions. Only the final text starts a request.
+- A single [streaming Next.js function](https://vercel.com/docs/functions/streaming-functions) sends a fixed persona and at most nine recent messages totaling up to 780 characters to Groq. It rejects foreign origins and invalid roles. The app does not log or persist conversations on the server. Hosting and [Groq data policies](https://console.groq.com/docs/your-data) apply.
+- The browser stores up to 60 messages in local storage on this origin. Closing the page ends the call and releases the mic. It saves no recordings. Anyone using the same profile can read history. Clearing site data or private browsing may remove it.
+- A local Fako worker streams 24 kHz samples into Web Audio. Interruptions cancel scheduled playback and the pending reply. [Visi](https://github.com/joshkim456/visi) receives listening and thinking events, an expression tag from the reply, and live playback volume. Helen does not infer a caller’s emotions.
+
+## Returning calls
+
+[Greeting logic](lib/welcome.ts) uses the device clock. Morning ends at noon and evening starts at 5 pm. The browser saves topic labels alongside completed exchanges in local storage. It recognizes common topics directly and can also use a silent topic tag from the normal reply. It checks the phrase against the caller's words. Correcting a transcript replaces the saved exchange and its label.
+
+On the next call Helen reads up to four distinct topics from the last conversation and uses the most recent suitable one. “I wan learn guitar” can lead to “How dat guitar matter di go?” If there is no suitable topic, she asks about the caller's day. The greeting makes no language model request. The browser sends only message roles and text for later replies, without the local call IDs or topic labels.
+
+This memory belongs to a browser profile, not a verified person. Clear it on shared devices. The model is instructed to skip sensitive topics, but it can make mistakes.
+
+## Traffic and limits
+
+[Groq lists](https://console.groq.com/docs/rate-limits) 10 requests/minute, 100 requests/day, 8,000 tokens/minute and 200,000 tokens/day for each GPT OSS model on Free. The tested account reported 100 requests/day and 8,000 tokens/minute on each. [Model pricing and capacity](https://console.groq.com/docs/models) can change. Check the organization’s limits before a large release.
+
+The app prefers `openai/gpt-oss-20b`. When the primary budget is full, it can pick `openai/gpt-oss-120b` before making a request. Each warm instance caps each model at 10 requests in a rolling minute and 95 per day. It also checks remaining tokens and observes cooldowns. It never silently retries an upstream failure. A busy response ends the call, releases the mic and shows a retry message.
+
+The two model budgets together theoretically allow up to 20 requests/minute. Ten simultaneous callers would average at most two requests each per minute, or four per two-minute call, if both pools remain available and token use fits. The 190-request daily budget covers about 47 calls at four requests each. Returning greetings do not count against this limit. Calls can run out sooner. The timer limits total use and cannot prevent bursts. Limits in memory are per instance and reset at cold starts. Groq applies the actual organization-wide limits. A sustained public launch at normal conversational speeds needs higher quotas.
+
+## Verification
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npm run start -- -p 3210
+```
+
+From another terminal run `npm run test:browser` with Chrome installed. The test uses a synthetic mic and real browser speech models. It checks interruption, captions and correction, memory on reload, clearing history, a simulated 429, timer expiry and mic denial. `HELEN_LIVE_TEST=1 npm run test:browser` uses two real Groq requests and exercises a local return greeting. For WebKit use `npx playwright install webkit` and `HELEN_WEBKIT=1 npm run test:browser`. Screenshots go under `test-results/`.
+
+Real-world Pidgin recognition, pronunciation, background noise and mobile memory use still need field evaluation. The [original ASR model card](https://huggingface.co/turaco-research/turaco-asr-wes-base) reports 40.02% word error rate on 322 read clips. That figure does not measure this quantized browser conversion or spontaneous dialogue.
+
+## Contributing
+
+1. Fork the repo, create a branch and follow the local setup above. For a first change, try adding a Pidgin greeting variant and a test in [helen.test.ts](tests/helen.test.ts).
+2. Keep call timing and interruptions in [call.ts](lib/call.ts), persona and model settings in [conversation.ts](lib/conversation.ts), and speech filtering in [spoken.ts](lib/spoken.ts). The client [reply parser](lib/reply.ts) strips expression tags before playback and captions.
+3. Run the verification commands. For voice changes, include browser, device, expected behavior and an invented example phrase in the pull request. Never attach credentials, private transcripts or callers’ recordings.
+
+## Files and credits
+
+The bundled ASR files were converted from Turaco Research’s Whisper Base adaptation, revision `23d444a7e1f47e3470616c59b6dbf0cb1ccc88e8`, under Apache 2.0. The ONNX export uses a cached decoder, 8-bit matrix weights and shared input/output embeddings. The optional `npm run models` command reproduces the conversion using uv, Python 3.12 and curl. Normal builds already include these files.
+
+[Turaco Fako](https://huggingface.co/turaco-research/turaco-fako-tts-wes) by Turaco Research is distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app uses the published Q8 checkpoint and fako-01 conditioning from revision `cd9aee50f3a07f450d7e9304896cb39615e8837b`. Fako builds on Turaco Nano and [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts). The synthetic preview in `public/helen.wav` can be regenerated with `node scripts/preview.mjs`.
+
+The app uses the [MIT license](LICENSE) and adapts [MIT-licensed](LICENSE-CLEVAWAY) capture, scheduling and caching code from Clevaway’s Turaco Nano demo. It uses Phonon 0.7.1, Transformers.js, ONNX Runtime Web, visi-react and Geist. License notices are in the project and runtime folders.

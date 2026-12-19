@@ -1,0 +1,6 @@
+optimum-onnx[onnxruntime]==0.1.0
+transformers==4.55.4
+torch==2.8.0
+onnx==1.19.1
+onnxruntime==1.23.2
+numpy==2.2.6
