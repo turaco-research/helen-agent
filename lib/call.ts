@@ -159,7 +159,8 @@ export class Call {
         }
         if (data.type === 'progress') {
           this.bytes[name] = data.bytes
-          const progress = Math.min(99, Math.floor((this.bytes.asr + this.bytes.voice) / 2_630_000))
+          // Approximate model bytes only, excluding WASM. Ready waits for both workers.
+          const progress = Math.min(99, Math.floor((100 * (this.bytes.asr + this.bytes.voice)) / 437_000_000))
           if (progress !== this.view.progress) this.patch({ progress })
         } else if (data.type === 'ready') ready()
         else if (name === 'asr') this.transcribed(data)

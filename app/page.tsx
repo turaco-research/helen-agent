@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Captions, Check, History, Mic, MicOff, Pencil, Phone, Square, X } from 'lucide-react'
 import { Call, initial, type View } from '../lib/call'
-import { CALL_SECONDS } from '../lib/conversation'
+import { CALL_SECONDS, trafficMessage } from '../lib/conversation'
 import Face from './face'
 import { PanelDialog, type Panel } from './panels'
 
@@ -158,7 +158,12 @@ export default function Home() {
               {ended ? (
                 <div className="message" role="status">
                   <h1>{view.title}</h1>
-                  {view.detail && <p>{view.detail}</p>}
+                  {view.detail && (
+                    <p>
+                      {view.detail}
+                      {view.retryAt > 0 && <small>Call capacity is limited during this research preview.</small>}
+                    </p>
+                  )}
                   <button disabled={waiting > 0} onClick={start} className="pill">
                     <Phone fill="currentColor" />
                     {waiting > 0
@@ -202,7 +207,7 @@ export default function Home() {
                           ...view,
                           phase: 'ended',
                           title: 'Helen is busy',
-                          detail: 'Please try again later.',
+                          detail: trafficMessage,
                         })
                       : start()
                   }

@@ -10,12 +10,14 @@ class Capture extends AudioWorkletProcessor {
   private pre: Float32Array[] = []
   private frames: Float32Array[] = []
   private enabled = false
+  private candidate?: Float32Array
   private nextPreview = 0
   constructor() {
     super()
     this.port.onmessage = ({ data }) => {
       this.enabled = data.enabled
       this.vad.reset()
+      this.candidate = undefined
       this.frames = []
       this.pre = []
     }
@@ -38,7 +40,18 @@ class Capture extends AudioWorkletProcessor {
       this.port.postMessage({ type: 'start' })
     }
     const seconds = (this.frames.length * frame.length) / sampleRate
-    if (event === 'end' || (seconds >= this.nextPreview && this.vad.active)) {
+    // During a pause, start ASR while the caller still has time to continue.
+    // Reuse exactly the same samples only if no speech resumed.
+    if (event === 'end' && this.candidate) {
+      const pcm = this.candidate
+      this.candidate = undefined
+      this.frames = []
+      this.port.postMessage({ type: 'final', pcm }, [pcm.buffer])
+      return true
+    }
+    if (!this.vad.quietMs) this.candidate = undefined
+    const early = this.vad.quietMs >= 200 && !this.candidate
+    if (event === 'end' || early || (seconds >= this.nextPreview && this.vad.active && !this.vad.quietMs)) {
       this.nextPreview = seconds + 3
       const size = this.frames.reduce((sum, part) => sum + part.length, 0)
       const pcm = new Float32Array(size)
@@ -47,6 +60,7 @@ class Capture extends AudioWorkletProcessor {
         pcm.set(part, offset)
         offset += part.length
       }
+      if (early) this.candidate = pcm.slice()
       if (event === 'end') this.frames = []
       this.port.postMessage({ type: event === 'end' ? 'final' : 'partial', pcm }, [pcm.buffer])
     }

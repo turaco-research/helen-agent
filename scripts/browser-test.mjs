@@ -13,6 +13,11 @@ const browser = useWebkit
 const page = await browser.newPage({ viewport: { width: 1440, height: 840 } })
 page.setDefaultTimeout(75000)
 const shot = async (name) => page.screenshot({ path: out + '/' + name + '.png' })
+const modelParts = new Set()
+page.on('request', (request) => {
+  const path = new URL(request.url()).pathname
+  if (path.includes('/turaco-asr-wes-small-v3/onnx/')) modelParts.add(path)
+})
 let sent = 0,
   busy = false
 page.on('pageerror', (error) => console.warn('page error', error.message.slice(0, 200)))
@@ -86,6 +91,8 @@ try {
   const controls = page.getByRole('button', { name: 'Mute', exact: true })
   await page.locator('.controls,.message:not(.connecting)').first().waitFor()
   if (!(await controls.count())) throw Error(await page.locator('.message').innerText())
+  assert.equal(modelParts.size, 7, 'Expected both V3 graphs to load')
+  assert(await page.evaluate(() => crossOriginIsolated), 'Speech worker needs isolation for threading')
   await page.waitForFunction(() => window.framesPlayed > 8)
   await shot('call')
   await controls.click()
@@ -126,6 +133,7 @@ try {
   await shot('history')
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   busy = true
+  modelParts.clear()
   await page.getByRole('button', { name: 'Call Helen', exact: true }).click()
   await controls.waitFor()
   await page.getByRole('button', { name: 'Captions' }).click()
@@ -136,9 +144,13 @@ try {
   console.log('Return welcome', await page.locator('.captions').innerText())
   assert.match(await page.locator('.captions').innerText(), /turaco/i)
   assert.equal(sent, 2)
+  assert.equal(modelParts.size, 0, 'Redial should reuse cached V3 weights')
   await shot('welcome')
   await page.evaluate(() => window.speak())
   await page.getByText('Helen is busy').waitFor({ timeout: 20000 })
+  const notice = await page.locator('.message').innerText()
+  assert.match(notice, /a lot of calls right now/)
+  assert.match(notice, /limited during this research preview/)
   await shot('busy')
   assert(await page.evaluate(() => !window.mic.active))
   assert.equal(sent, 3)

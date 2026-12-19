@@ -5,6 +5,9 @@ export class VoiceActivity {
   private onset = 0
   private silence = 0
   private duration = 0
+  get quietMs() {
+    return this.silence
+  }
   reset() {
     this.active = false
     this.onset = 0

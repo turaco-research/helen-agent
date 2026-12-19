@@ -1,12 +1,16 @@
 import { build } from 'esbuild'
-import { copyFile, mkdir, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
 
 const outdir = 'public/runtime'
 await mkdir(outdir, { recursive: true })
-for (const name of ['encoder_model', 'decoder_model_merged']) {
-  await stat('public/models/turaco-asr-wes-base/onnx/' + name + '_quantized.onnx').catch(() => {
-    throw new Error('Missing local speech model. Run npm run models before starting Helen.')
-  })
+const modelDir = 'public/models/turaco-asr-wes-small-v3'
+const manifest = JSON.parse(await readFile(modelDir + '/conversion.json', 'utf8'))
+for (const part of Object.values(manifest.files).flat()) {
+  const bytes = await readFile(modelDir + '/onnx/' + part.file)
+  if (bytes.length !== part.bytes || createHash('sha256').update(bytes).digest('hex') !== part.sha256) {
+    throw new Error('Invalid Small V3 asset: ' + part.file)
+  }
 }
 for (const file of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {
   await copyFile('node_modules/onnxruntime-web/dist/' + file, outdir + '/' + file)

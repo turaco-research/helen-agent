@@ -1,3 +1,5 @@
+import manifest from '../public/models/turaco-asr-wes-small-v3/conversion.json'
+import { modelResponse, type ModelPart } from './asr-assets'
 import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
 
 // Use the browser Cache API for the same-origin, versioned static ONNX files.
@@ -7,17 +9,27 @@ env.remotePathTemplate = '{model}/'
 env.useBrowserCache = true
 const wasm = env.backends.onnx.wasm!
 wasm.wasmPaths = location.origin + '/runtime/'
-wasm.numThreads = 1
+wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 4) : 1
+
+const models: Record<string, ModelPart[]> = manifest.files
+env.fetch = async (input, init) => {
+  const url = new URL(input, location.origin)
+  const parts = models[url.pathname.split('/').pop()!]
+  return parts ? modelResponse(url, parts) : fetch(input, init)
+}
 
 let transcribe: AutomaticSpeechRecognitionPipeline
 type Request = { id: number; rate: number; pcm: Float32Array; type: 'final' | 'partial' }
+// A turn is append-only. Equal sample counts within the same turn mean
+// the capture worklet confirmed the exact preview it sent during silence.
+let preview: { id: number; samples: number; text: string } | undefined
 let running = false
 let waiting: Request | undefined
 const send = (message: object) => self.postMessage(message)
 
 async function prepare() {
   const progress = new Map<string, number>()
-  transcribe = await pipeline('automatic-speech-recognition', 'turaco-asr-wes-base', {
+  transcribe = await pipeline('automatic-speech-recognition', 'turaco-asr-wes-small-v3', {
     dtype: 'q8',
     device: 'wasm',
     progress_callback(event) {
@@ -47,15 +59,28 @@ async function processQueue() {
   running = true
   while (waiting) {
     const { id, type, rate } = waiting
+    const samples = waiting.pcm.length
+    if (type === 'final' && preview?.id === id && preview.samples === samples) {
+      send({ type, id, text: preview.text })
+      preview = undefined
+      waiting = undefined
+      continue
+    }
+    preview = undefined
     const pcm = resample(waiting.pcm, rate)
     waiting = undefined
     try {
+      // Right-pad short turns instead of running the full 30-second encoder.
+      const windowSeconds = Math.min(30, Math.ceil(pcm.length / 16000) + 1)
+      transcribe.processor.feature_extractor!.config.n_samples = windowSeconds * 16000
       const result = await transcribe(pcm, {
+        num_beams: 1,
         language: 'en',
         task: 'transcribe',
         max_new_tokens: Math.min(110, 12 + Math.ceil(pcm.length / 3000)),
       })
       const text = (Array.isArray(result) ? result[0] : result)?.text.trim()
+      if (type === 'partial' && text) preview = { id, samples, text }
       send({ type, id, text })
     } catch {
       if (type === 'final') send({ type: 'failed', id })

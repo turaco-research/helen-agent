@@ -1,6 +1,0 @@
-{
-  "source": "turaco-research/turaco-asr-wes-base",
-  "revision": "23d444a7e1f47e3470616c59b6dbf0cb1ccc88e8",
-  "modifications": "ONNX export with decoder cache, dynamic 8-bit MatMul and Gather quantization, shared token embeddings.",
-  "license": "Apache-2.0"
-}

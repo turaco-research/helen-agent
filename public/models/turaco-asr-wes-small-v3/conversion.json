@@ -1,0 +1,46 @@
+{
+  "source": "turaco-research/turaco-asr-wes-small-v3",
+  "revision": "01caa748e1d0d95835a85fc1a6979119787733d3",
+  "modifications": "ONNX export with variable time axis, cached decoder, 8-bit MatMul and Gather, shared embeddings.",
+  "files": {
+    "encoder_model_quantized.onnx": [
+      {
+        "file": "encoder_model_quantized.onnx.part0",
+        "bytes": 41943040,
+        "sha256": "6d9afa7d85bcd70a6d7fd7cbb046ffe09e6697b8480e046a8cb3278d3e331a90"
+      },
+      {
+        "file": "encoder_model_quantized.onnx.part1",
+        "bytes": 41943040,
+        "sha256": "878ce211970f7d854abf842754d8f1465f4f2b215d706bf9881c6b45b1318fbb"
+      },
+      {
+        "file": "encoder_model_quantized.onnx.part2",
+        "bytes": 14133859,
+        "sha256": "9c814ecaa260221fdfee1689f6013462641f41bcddff6412c2def29918b7ebed"
+      }
+    ],
+    "decoder_model_merged_quantized.onnx": [
+      {
+        "file": "decoder_model_merged_quantized.onnx.part0",
+        "bytes": 41943040,
+        "sha256": "0fdaaa63672e3aefc32ae7d352620297783f19755ba8e79a032c477da3594577"
+      },
+      {
+        "file": "decoder_model_merged_quantized.onnx.part1",
+        "bytes": 41943040,
+        "sha256": "5ec210a62108cd7d9be2029d7c67fe32565629d26a00ac964b86a26573ebf6d2"
+      },
+      {
+        "file": "decoder_model_merged_quantized.onnx.part2",
+        "bytes": 41943040,
+        "sha256": "9e0be0f2261aeecbf19eca18ac4f61a040f5a17200372a96d35e431047c9db06"
+      },
+      {
+        "file": "decoder_model_merged_quantized.onnx.part3",
+        "bytes": 29435618,
+        "sha256": "3a10d64267a367d509277fa7458895cb1b4f4d0ece5e0e38ba7b396d16448c9c"
+      }
+    ]
+  }
+}

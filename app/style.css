@@ -242,6 +242,13 @@ footer {
   max-width: 290px;
   text-wrap: pretty;
 }
+.message small {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #cfbec2;
+  text-wrap: balance;
+}
 .pill {
   display: inline-flex;
   border-radius: 999px;

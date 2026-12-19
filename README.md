@@ -6,7 +6,7 @@ Helen is a two-minute voice preview in Cameroon Pidgin English. Tap **Call Helen
 
 | Step | Model or library | Where it runs |
 | --- | --- | --- |
-| Speech to text | [turaco-research/turaco-asr-wes-base](https://huggingface.co/turaco-research/turaco-asr-wes-base), Whisper Base fine-tuned for Cameroon Pidgin, ONNX Q8 | Browser CPU via Transformers.js and WebAssembly in [recognize.ts](workers/recognize.ts). The app serves weights from `public/models`. |
+| Speech to text | [Turaco ASR Small V3](https://huggingface.co/turaco-research/turaco-asr-wes-small-v3), Whisper Small fine-tuned for Cameroon Pidgin, ONNX Q8 | Browser CPU via Transformers.js and WebAssembly in [recognize.ts](workers/recognize.ts). The app serves weights from `public/models`. |
 | Conversation | `openai/gpt-oss-20b` or `openai/gpt-oss-120b` | Groq receives text through the server-side [Next.js route](app/api/helen/route.ts). Only that route reads the API key. |
 | Text to speech | [turaco-research/turaco-fako-tts-wes](https://huggingface.co/turaco-research/turaco-fako-tts-wes), Q8, voice `fako-01` | [Voice worker](workers/voice.ts) in the browser with Phonon. Weights download on first use. |
 | Expressions | [visi-react](https://github.com/joshkim456/visi) | [Face component](app/face.tsx) in the browser. All 11 feelings have matching gestures. |
@@ -28,11 +28,17 @@ npm ci
 npm run dev
 ```
 
-Open [the local app](http://127.0.0.1:3000). A microphone requires localhost or HTTPS. The first call loads about 280 MB, so Wi-Fi helps. Later calls reuse speech files when browser storage is available. The call clock starts after loading. **About Helen → Hear Helen** plays a four-second sample without a microphone or the large model download.
+Open [the local app](http://127.0.0.1:3000). A microphone requires localhost or HTTPS. The first call loads about 460 MB, so Wi-Fi helps. Later calls reuse speech files when browser storage is available. The call clock starts after loading. **About Helen → Hear Helen** plays a four-second sample without a microphone or the large model download.
+
+### Model loading
+
+The first call downloads about 258 MB of ASR weights and processor files from this app, about 180 MB of Fako files from Hugging Face and the WebAssembly runtimes. No Hugging Face token is needed. The browser caches complete models when storage permits. A browser that already has Fako cached only needs the new ASR files and any uncached runtime files.
+
+The worker uses greedy decoding with the English language token and the transcription task used in training. It pads each turn to the next whole second plus one second, up to 30 seconds. The encoder slices its position table to match, saving work on short turns. The headers in [next.config.mjs](next.config.mjs) enable up to four CPU threads in cross-origin isolated browsers. The worker uses one thread without isolation. Preserve these headers if you run behind a proxy.
 
 ## Deploy on Vercel
 
-1. Import the directory containing this README as a Next.js project. Include `public/models` with both ONNX files. The archive excludes the private key, caches and generated runtime. Vercel runs the build configured in `vercel.json`.
+1. Import the directory containing this README as a Next.js project. Include the entire `public/models/turaco-asr-wes-small-v3` directory. The build verifies the size and SHA-256 digest of all seven ONNX parts. The archive excludes the private key, caches and generated runtime. Vercel runs the build configured in `vercel.json`.
 2. In **Project Settings → Environment Variables**, create a **Secret** named `GROQ_API_KEY` for Production. Use a new [Groq key](https://console.groq.com/keys) and revoke any exposed key. Add a separate Preview value if preview deployments need calls. Deploy again after changing a value.
 3. Before inviting the public, configure a [Vercel Firewall rate limit](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) for POST requests to `/api/helen`. Start with 6 requests per minute per IP, then adjust for shared networks. Test a real phone and a desktop call on the HTTPS deployment.
 
@@ -40,7 +46,7 @@ Open [the local app](http://127.0.0.1:3000). A microphone requires localhost or 
 
 ## What runs where
 
-- Browser audio capture uses an AudioWorklet, pre-roll, automatic speech detection, 700 ms of silence to end a turn and a 20-second turn cap. A worker resamples to 16 kHz and runs Turaco ASR on the CPU. Longer turns get local interim captions. Only the final text starts a request.
+- Browser audio capture uses an AudioWorklet, pre-roll, automatic speech detection, 700 ms of silence to end a turn and a 20-second turn cap. A worker resamples to 16 kHz and runs Turaco ASR on the CPU. After 200 ms of quiet the browser starts a provisional transcription. If speech resumes it updates the transcript. Otherwise it reuses that work when the pause reaches 700 ms. Longer turns get local interim captions. Only the final text starts a request.
 - A single [streaming Next.js function](https://vercel.com/docs/functions/streaming-functions) sends a fixed persona and at most nine recent messages totaling up to 780 characters to Groq. It rejects foreign origins and invalid roles. The app does not log or persist conversations on the server. Hosting and [Groq data policies](https://console.groq.com/docs/your-data) apply.
 - The browser stores up to 60 messages in local storage on this origin. Closing the page ends the call and releases the mic. It saves no recordings. Anyone using the same profile can read history. Clearing site data or private browsing may remove it.
 - A local Fako worker streams 24 kHz samples into Web Audio. Interruptions cancel scheduled playback and the pending reply. [Visi](https://github.com/joshkim456/visi) receives listening and thinking events, an expression tag from the reply, and live playback volume. Helen does not infer a caller’s emotions.
@@ -72,7 +78,18 @@ npm run start -- -p 3210
 
 From another terminal run `npm run test:browser` with Chrome installed. The test uses a synthetic mic and real browser speech models. It checks interruption, captions and correction, memory on reload, clearing history, a simulated 429, timer expiry and mic denial. `HELEN_LIVE_TEST=1 npm run test:browser` uses two real Groq requests and exercises a local return greeting. For WebKit use `npx playwright install webkit` and `HELEN_WEBKIT=1 npm run test:browser`. Screenshots go under `test-results/`.
 
-Real-world Pidgin recognition, pronunciation, background noise and mobile memory use still need field evaluation. The [original ASR model card](https://huggingface.co/turaco-research/turaco-asr-wes-base) reports 40.02% word error rate on 322 read clips. That figure does not measure this quantized browser conversion or spontaneous dialogue.
+The [published V3 benchmark](https://huggingface.co/turaco-research/turaco-asr-wes-small-v3) reports 22.10% word error rate for Small V3 and 37.10% for Base with greedy decoding on the same 454 read clips. The benchmark repeats 50 held-out sentences and includes speakers heard during training. It measures the training release. Browser quantization, shorter windows, new speakers, conversational speech and background noise can change accuracy.
+
+### Browser comparison
+
+We ran the previous Base worker and the optimized V3 worker in desktop Chrome on the same 50 Common Voice recordings, one per distinct held-out V3 test sentence. Both used greedy decoding on 16 kHz audio. We counted insertions, substitutions and deletions after normalizing case and punctuation.
+
+| Worker | Word errors across 355 reference words | Word error rate | Median transcription time |
+| --- | ---: | ---: | ---: |
+| Turaco ASR Base | 136 | 38.31% | 3.20 s |
+| Turaco ASR Small V3 | 99 | 27.89% | 0.69 s |
+
+These timings start when the loaded worker receives a complete clip. Model downloads, microphone pauses, chat requests and speech synthesis are excluded. The comparison includes changes to the encoder window and thread count. Performance on a phone will depend on available memory and CPU.
 
 ## Contributing
 
@@ -82,7 +99,7 @@ Real-world Pidgin recognition, pronunciation, background noise and mobile memory
 
 ## Files and credits
 
-The bundled ASR files were converted from Turaco Research’s Whisper Base adaptation, revision `23d444a7e1f47e3470616c59b6dbf0cb1ccc88e8`, under Apache 2.0. The ONNX export uses a cached decoder, 8-bit matrix weights and shared input/output embeddings. The optional `npm run models` command reproduces the conversion using uv, Python 3.12 and curl. Normal builds already include these files.
+The bundled browser model comes from [Turaco ASR Small V3 at the tested revision](https://huggingface.co/turaco-research/turaco-asr-wes-small-v3/tree/01caa748e1d0d95835a85fc1a6979119787733d3). Turaco Research fine-tuned [OpenAI Whisper Small](https://huggingface.co/openai/whisper-small) on Common Voice Cameroon Pidgin recordings. See the [upstream license](public/models/turaco-asr-wes-small-v3/LICENSE.txt) and [conversion manifest](public/models/turaco-asr-wes-small-v3/conversion.json). The ONNX export uses a cached decoder, 8-bit matrix weights, shared input/output embeddings and a variable-length encoder. To rebuild the bundled files, run `npm run models` with uv, Python 3.12 and curl. Allow several GB of temporary storage. Normal builds use the checked-in parts.
 
 [Turaco Fako](https://huggingface.co/turaco-research/turaco-fako-tts-wes) by Turaco Research is distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app uses the published Q8 checkpoint and fako-01 conditioning from revision `cd9aee50f3a07f450d7e9304896cb39615e8837b`. Fako builds on Turaco Nano and [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts). The synthetic preview in `public/helen.wav` can be regenerated with `node scripts/preview.mjs`.
 
