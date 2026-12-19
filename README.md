@@ -86,4 +86,4 @@ The bundled ASR files were converted from Turaco Research’s Whisper Base adapt
 
 [Turaco Fako](https://huggingface.co/turaco-research/turaco-fako-tts-wes) by Turaco Research is distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app uses the published Q8 checkpoint and fako-01 conditioning from revision `cd9aee50f3a07f450d7e9304896cb39615e8837b`. Fako builds on Turaco Nano and [Kyutai Pocket TTS](https://github.com/kyutai-labs/pocket-tts). The synthetic preview in `public/helen.wav` can be regenerated with `node scripts/preview.mjs`.
 
-The app uses the [MIT license](LICENSE) and adapts [MIT-licensed](LICENSE-CLEVAWAY) capture, scheduling and caching code from Clevaway’s Turaco Nano demo. It uses Phonon 0.7.1, Transformers.js, ONNX Runtime Web, visi-react and Geist. License notices are in the project and runtime folders.
+The app uses the [MIT license](LICENSE) and adapts capture, scheduling and caching code from Clevaway’s Turaco Nano demo. It uses Phonon 0.7.1, Transformers.js, ONNX Runtime Web, visi-react and Geist. License notices are in the project and runtime folders.
