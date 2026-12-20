@@ -51,6 +51,14 @@ The worker uses greedy decoding with the English language token and the transcri
 - The browser stores up to 60 messages in local storage on this origin. Closing the page ends the call and releases the mic. It saves no recordings. Anyone using the same profile can read history. Clearing site data or private browsing may remove it.
 - A local Fako worker streams 24 kHz samples into Web Audio. Interruptions cancel scheduled playback and the pending reply. [Visi](https://github.com/joshkim456/visi) receives listening and thinking events, an expression tag from the reply, and live playback volume. Helen does not infer a caller’s emotions.
 
+## Recovery and updates
+
+Helen pauses microphone processing during playback and briefly afterwards to prevent speaker echo from starting another turn. Use **Tap to interrupt** to speak sooner.
+
+Helen loads transcription and voice in sequence to reduce peak memory. A failed worker gets one fresh start. Recognition retries on one thread if threaded startup fails. A call that recovers after a crash may ask the caller to repeat the interrupted phrase.
+
+Each build generates a version ID for the page and speech workers. An idle, visible page checks `/runtime/version.json` every minute and on return. A new release shows a dismissible **Update** button. Reloading preserves local history and cached models when storage is available. If a new worker and an older page meet during setup, Helen asks the caller to update before continuing. Use a new model directory for incompatible weight updates so old cache entries stay separate.
+
 ## Returning calls
 
 [Greeting logic](lib/welcome.ts) uses the device clock. Morning ends at noon and evening starts at 5 pm. The browser saves topic labels alongside completed exchanges in local storage. It recognizes common topics directly and can also use a silent topic tag from the normal reply. It checks the phrase against the caller's words. Correcting a transcript replaces the saved exchange and its label.
@@ -76,7 +84,7 @@ npm run build
 npm run start -- -p 3210
 ```
 
-From another terminal run `npm run test:browser` with Chrome installed. The test uses a synthetic mic and real browser speech models. It checks interruption, captions and correction, memory on reload, clearing history, a simulated 429, timer expiry and mic denial. `HELEN_LIVE_TEST=1 npm run test:browser` uses two real Groq requests and exercises a local return greeting. For WebKit use `npx playwright install webkit` and `HELEN_WEBKIT=1 npm run test:browser`. Screenshots go under `test-results/`.
+From another terminal run `npm run test:browser` with Chrome installed. The test uses a synthetic mic and real browser speech models. It checks interruption, captions and correction, memory on reload, clearing history, a simulated 429, timer expiry and mic denial. `HELEN_LIVE_TEST=1 npm run test:browser` uses two real Groq requests and exercises a local return greeting. Run `HELEN_RECOVERY=1 npm run test:browser` to interrupt the first recognition worker request and verify automatic recovery. The test simulates an update during a call and checks that history and the model cache survive the reload. For WebKit, install with `npx playwright install webkit` and run `HELEN_WEBKIT=1 npm run test:browser`. Set `HELEN_TEST_URL` to test a specific deployment. Screenshots go under `test-results/`.
 
 The [published V3 benchmark](https://huggingface.co/turaco-research/turaco-asr-wes-small-v3) reports 22.10% word error rate for Small V3 and 37.10% for Base with greedy decoding on the same 454 read clips. The benchmark repeats 50 held-out sentences and includes speakers heard during training. It measures the training release. Browser quantization, shorter windows, new speakers, conversational speech and background noise can change accuracy.
 

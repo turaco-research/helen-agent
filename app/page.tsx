@@ -5,6 +5,7 @@ import { Captions, Check, History, Mic, MicOff, Pencil, Phone, Square, X } from 
 import { Call, initial, type View } from '../lib/call'
 import { CALL_SECONDS, trafficMessage } from '../lib/conversation'
 import Face from './face'
+import UpdateNotice from './update-notice'
 import { PanelDialog, type Panel } from './panels'
 
 function clock(value: number) {
@@ -130,10 +131,16 @@ export default function Home() {
             <div className="live-text">
               {captions && call.current && <CaptionsPanel view={view} call={call.current} />}
               <span role="status">
-                {view.muted
-                  ? 'Microphone off'
-                  : view.detail ||
-                    (view.phase === 'thinking' ? 'Thinking…' : view.phase === 'hearing' ? 'Listening…' : '')}
+                {view.muted ? (
+                  'Microphone off'
+                ) : view.phase === 'speaking' ? (
+                  <button className="interrupt" onClick={() => call.current?.stopSpeaking()}>
+                    Tap to interrupt
+                  </button>
+                ) : (
+                  view.detail ||
+                  (view.phase === 'thinking' ? 'Thinking…' : view.phase === 'hearing' ? 'Listening…' : '')
+                )}
               </span>
             </div>
           </div>
@@ -161,17 +168,25 @@ export default function Home() {
                   {view.detail && (
                     <p>
                       {view.detail}
-                      {view.retryAt > 0 && <small>Call capacity is limited during this research preview.</small>}
+                      {view.retryAt > 0 && (
+                        <small>Call capacity is limited during this research preview.</small>
+                      )}
                     </p>
                   )}
-                  <button disabled={waiting > 0} onClick={start} className="pill">
-                    <Phone fill="currentColor" />
-                    {waiting > 0
-                      ? waiting <= 120
-                        ? 'Try in ' + clock(waiting)
-                        : 'Try again later'
-                      : 'Call again'}
-                  </button>
+                  {view.updateRequired ? (
+                    <button className="pill" onClick={() => window.location.reload()}>
+                      Update
+                    </button>
+                  ) : (
+                    <button disabled={waiting > 0} onClick={start} className="pill">
+                      <Phone fill="currentColor" />
+                      {waiting > 0
+                        ? waiting <= 120
+                          ? 'Try in ' + clock(waiting)
+                          : 'Try again later'
+                        : 'Call again'}
+                    </button>
+                  )}
                   <button
                     className="back"
                     onClick={() => {
@@ -234,6 +249,7 @@ export default function Home() {
           </footer>
         </>
       )}
+      <UpdateNotice idle={!active && !connecting && !view.updateRequired} />
       {panel && <PanelDialog name={panel} close={() => setPanel(undefined)} />}
     </main>
   )

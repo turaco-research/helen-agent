@@ -25,3 +25,29 @@ test('incomplete V3 downloads fail before a broken model can be cached', async (
     await assert.rejects(response.arrayBuffer(), /transcription model part/)
   }
 })
+
+test('checking graph size does not start a duplicate download', async () => {
+  let requests = 0
+  const probe = modelResponse(url, parts, async () => {
+    requests++
+    return new Response('ab')
+  })
+  assert.equal(probe.headers.get('Content-Length'), '5')
+  await probe.body!.cancel()
+  assert.equal(requests, 0)
+})
+
+test('cancelling a partial graph stops the active fetch and does not request another part', async () => {
+  let signal: AbortSignal | undefined
+  let requests = 0
+  const response = modelResponse(url, parts, async (_, init) => {
+    requests++
+    signal = init?.signal ?? undefined
+    return new Response('ab')
+  })
+  const reader = response.body!.getReader()
+  await reader.read()
+  await reader.cancel()
+  assert.ok(signal?.aborted)
+  assert.equal(requests, 1)
+})

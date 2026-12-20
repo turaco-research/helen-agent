@@ -9,7 +9,6 @@ env.remotePathTemplate = '{model}/'
 env.useBrowserCache = true
 const wasm = env.backends.onnx.wasm!
 wasm.wasmPaths = location.origin + '/runtime/'
-wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 1, 4) : 1
 
 const models: Record<string, ModelPart[]> = manifest.files
 env.fetch = async (input, init) => {
@@ -91,6 +90,16 @@ async function processQueue() {
 
 self.onmessage = ({ data }) => {
   if (data.type === 'load') {
+    if (data.version && data.version !== process.env.NEXT_PUBLIC_HELEN_BUILD) {
+      send({ type: 'update' })
+      return
+    }
+    wasm.numThreads =
+      !data.singleThread && self.crossOriginIsolated && typeof Worker !== 'undefined'
+        ? Math.min(navigator.hardwareConcurrency || 1, 4)
+        : 1
+    // A nested worker can fail without notifying the parent in some browsers.
+    wasm.initTimeout = wasm.numThreads > 1 ? 20000 : 0
     void prepare().catch((error) => {
       console.error('Unable to prepare Turaco ASR', error)
       send({ type: 'error' })

@@ -2,8 +2,10 @@ import { CALL_SECONDS, trafficMessage, type Message } from './conversation.ts'
 import { Busy, reply, type Mood } from './reply.ts'
 import { welcome, followUp, familiarTopic, memoryBank } from './welcome.ts'
 import { restore, remember } from './history.ts'
+import { version } from './version.ts'
 import { StreamPlayer } from './stream-player.ts'
 
+type SpeechWorker = 'asr' | 'voice'
 type Phase = 'idle' | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'ended'
 type Line = { text: string; mood: Mood; id: number; topic?: string }
 export const initial = {
@@ -17,6 +19,7 @@ export const initial = {
   mood: 'warm' as Mood,
   title: '',
   retryAt: 0,
+  updateRequired: false,
 }
 export type View = typeof initial
 
@@ -32,6 +35,9 @@ export class Call {
   private player?: StreamPlayer
   private asr?: Worker
   private voice?: Worker
+  private recovering = false
+  private playbackBlocked = false
+  private echoTail?: ReturnType<typeof setTimeout>
   private clock?: ReturnType<typeof setInterval>
   private credit?: ReturnType<typeof setTimeout>
   private deadline?: ReturnType<typeof setTimeout>
@@ -93,13 +99,13 @@ export class Call {
         () => this.end('Check your connection and try again.', 'Download paused'),
         300000,
       )
-      this.asr = new Worker('/runtime/recognize.js', { type: 'module' })
-      this.voice = new Worker('/runtime/voice.js', { type: 'module' })
+      // Avoid initializing both large WebAssembly models at the same time.
       await Promise.all([
-        this.prepare(this.asr, 'asr'),
-        this.prepare(this.voice, 'voice'),
-        this.context.audioWorklet.addModule('/runtime/capture.js'),
+        this.prepare('asr'),
+        this.context.audioWorklet.addModule('/runtime/capture.js?v=' + version),
       ])
+      if (this.closed) return
+      await this.prepare('voice')
       if (this.closed) return
       clearTimeout(this.deadline)
       this.capture = new AudioWorkletNode(this.context, 'turaco-capture')
@@ -128,10 +134,7 @@ export class Call {
           'Helen needs your microphone',
         )
       } else {
-        this.end(
-          'Check your connection and try again. Closing other tabs can help.',
-          'Couldn’t start the call',
-        )
+        this.end('Check your connection and try calling again.', 'Couldn’t start the call')
       }
     }
   }
@@ -148,26 +151,75 @@ export class Call {
     this.enqueue(followUp(this.history, topic ?? '', opening.question, Math.round(Math.random())), 'curious')
   }
 
-  private prepare(worker: Worker, name: 'voice' | 'asr') {
-    return new Promise<void>((ready, reject) => {
-      worker.onerror = () => this.end('Close other tabs and call back to try again.', 'Audio stopped')
-      worker.onmessage = ({ data }) => {
-        if (this.closed) return
-        if (data.type === 'error') {
-          reject(new Error('Load failed'))
-          return
+  private async prepare(name: SpeechWorker, retry = false): Promise<void> {
+    const script = name === 'asr' ? 'recognize' : 'voice'
+    const label = name === 'asr' ? 'Speech recognition' : 'Helen’s voice'
+    try {
+      const url = '/runtime/' + script + '.js?v=' + version + (retry ? '&retry=1' : '')
+      const worker = new Worker(url, { type: 'module' })
+      this[name] = worker
+      await new Promise<void>((resolve, reject) => {
+        let ready = false
+        const failure = () => {
+          if (this.closed || worker !== this[name]) return
+          worker.terminate()
+          this[name] = undefined
+          if (!ready) reject(new Error(label))
+          else if (this.opened && !retry && !this.recovering) void this.recover(name)
+          else this.end('Please call back to reconnect.', label + ' stopped')
         }
-        if (data.type === 'progress') {
-          this.bytes[name] = data.bytes
-          // Approximate model bytes only, excluding WASM. Ready waits for both workers.
-          const progress = Math.min(99, Math.floor((100 * (this.bytes.asr + this.bytes.voice)) / 437_000_000))
-          if (progress !== this.view.progress) this.patch({ progress })
-        } else if (data.type === 'ready') ready()
-        else if (name === 'asr') this.transcribed(data)
-        else this.play(data)
+        worker.onerror = (event) => {
+          event.preventDefault()
+          failure()
+        }
+        worker.onmessageerror = failure
+        worker.onmessage = ({ data }) => {
+          if (this.closed || worker !== this[name]) return
+          if (data.type === 'update') {
+            this.patch({ updateRequired: true })
+            this.end('Update to start your call.', 'A new version is available')
+            resolve()
+          } else if (data.type === 'error') failure()
+          else if (data.type === 'progress') {
+            this.bytes[name] = data.bytes
+            const progress = Math.min(
+              99,
+              Math.floor((100 * (this.bytes.asr + this.bytes.voice)) / 437_000_000),
+            )
+            if (!this.opened && progress > this.view.progress) this.patch({ progress })
+          } else if (data.type === 'ready') {
+            ready = true
+            resolve()
+          } else if (name === 'asr') this.transcribed(data)
+          else this.play(data)
+        }
+        worker.postMessage({ type: 'load', version, singleThread: retry })
+      })
+    } catch {
+      if (this.closed) return
+      this[name]?.terminate()
+      this[name] = undefined
+      if (retry) {
+        this.end('Please check your connection and call again.', label + ' couldn’t start')
+        return
       }
-      worker.postMessage({ type: 'load' })
-    })
+      this.patch({ detail: 'Reconnecting…' })
+      await this.prepare(name, true)
+    }
+  }
+
+  private async recover(name: SpeechWorker) {
+    this.recovering = true
+    this.interrupt()
+    this.pendingAudio = undefined
+    if (name === 'voice') this.busy = false
+    this.capture?.port.postMessage({ enabled: false })
+    this.patch({ phase: 'listening', heard: '', caption: '', detail: 'Reconnecting…' })
+    await this.prepare(name, true)
+    if (this.closed) return
+    this.recovering = false
+    this.syncCapture()
+    this.patch({ detail: 'I’m back. Could you say that again?' })
   }
 
   private expire() {
@@ -175,7 +227,7 @@ export class Call {
   }
 
   private receive({ type, pcm }: { type: string; pcm: Float32Array }) {
-    if (this.closed || this.view.muted) return
+    if (this.closed || this.view.muted || this.recovering || this.playbackBlocked) return
     if (Date.now() - this.opened >= CALL_SECONDS * 1000) {
       this.expire()
       return
@@ -231,7 +283,7 @@ export class Call {
       this.history.splice(-2)
       remember(this.history)
     }
-    this.capture?.port.postMessage({ enabled: !this.view.muted })
+    this.syncCapture()
     void this.ask(text.trim())
   }
 
@@ -310,6 +362,12 @@ export class Call {
       this.end('Your browser paused the audio. Call again to resume.', 'Audio paused')
       return
     }
+    if (line.text) {
+      // Reset the worklet's pre-roll before scheduling any sound on the speakers.
+      clearTimeout(this.echoTail)
+      this.playbackBlocked = true
+      this.syncCapture()
+    }
     this.player!.enqueue(pcm, rate)
     if (line.text) {
       this.pendingAudio = undefined
@@ -349,6 +407,28 @@ export class Call {
       this.view.phase !== 'speaking'
     )
       return
+    this.releaseCapture()
+    this.patch({ phase: 'listening' })
+  }
+
+  private syncCapture(muted = this.view.muted) {
+    this.capture?.port.postMessage({ enabled: !muted && !this.recovering && !this.playbackBlocked })
+  }
+
+  private releaseCapture() {
+    if (!this.playbackBlocked) return
+    clearTimeout(this.echoTail)
+    // Let speaker latency and room reflections decay before accepting the next turn.
+    const latency = this.context?.outputLatency || 0
+    this.echoTail = setTimeout(() => {
+      this.playbackBlocked = false
+      this.syncCapture()
+    }, 320 + Math.min(500, latency * 1000))
+  }
+
+  stopSpeaking() {
+    if (this.closed || this.view.phase !== 'speaking') return
+    this.interrupt()
     this.patch({ phase: 'listening' })
   }
 
@@ -359,6 +439,7 @@ export class Call {
     this.abort?.abort()
     this.streaming = false
     this.player?.stop()
+    this.releaseCapture()
     this.speaking = undefined
     this.queue = []
     if (this.busy) this.voice?.postMessage({ type: 'cancel' })
@@ -369,7 +450,7 @@ export class Call {
     this.mic?.getAudioTracks().forEach((t) => {
       t.enabled = !muted
     })
-    this.capture?.port.postMessage({ enabled: !muted })
+    this.syncCapture(muted)
     if (this.view.phase === 'hearing') {
       this.interrupt()
       this.pendingAudio = undefined
@@ -381,6 +462,7 @@ export class Call {
   end(detail = '', title = 'Call ended') {
     if (this.closed) return
     this.interrupt()
+    clearTimeout(this.echoTail)
     clearInterval(this.clock)
     clearTimeout(this.deadline)
     this.capture?.port.close()

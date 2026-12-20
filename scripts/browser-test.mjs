@@ -3,20 +3,37 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 
 const live = process.env.HELEN_LIVE_TEST === '1'
-const root = 'http://127.0.0.1:3210'
+const root = process.env.HELEN_TEST_URL || 'http://127.0.0.1:3210'
 const useWebkit = process.env.HELEN_WEBKIT === '1'
+const recovery = process.env.HELEN_RECOVERY === '1'
 const out = useWebkit ? 'test-results/webkit' : 'test-results'
 await mkdir(out, { recursive: true })
-const browser = useWebkit
-  ? await webkit.launch()
-  : await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
-const page = await browser.newPage({ viewport: { width: 1440, height: 840 } })
-page.setDefaultTimeout(75000)
+// Temporary persistent profiles model a normal tab. WebKit's private browsing
+// context can evict the Cache API contents on reload.
+const engine = useWebkit ? webkit : chromium
+const browser = await engine.launchPersistentContext('', {
+  viewport: { width: 1440, height: 840 },
+  ...(engine === chromium ? { channel: 'chrome', args: ['--enable-unsafe-swiftshader'] } : {}),
+})
+const page = browser.pages()[0] || (await browser.newPage())
+page.setDefaultTimeout(180000)
 const shot = async (name) => page.screenshot({ path: out + '/' + name + '.png' })
-const modelParts = new Set()
+const modelParts = []
+let simulateUpdate = false
+let blocked = false
+if (recovery) {
+  await page.route('**/runtime/recognize.js*', (route) => {
+    if (blocked) return route.continue()
+    blocked = true
+    return route.abort('failed')
+  })
+}
+await page.route('**/runtime/version.json', (route) =>
+  simulateUpdate ? route.fulfill({ json: { version: 'next-test-release' } }) : route.continue(),
+)
 page.on('request', (request) => {
   const path = new URL(request.url()).pathname
-  if (path.includes('/turaco-asr-wes-small-v3/onnx/')) modelParts.add(path)
+  if (path.includes('/turaco-asr-wes-small-v3/onnx/')) modelParts.push(path)
 })
 let sent = 0,
   busy = false
@@ -34,9 +51,18 @@ page.on('response', (response) => {
 await page.addInitScript(() => {
   // Synthetic microphone, with no OS microphone permission.
   Object.defineProperty(navigator, 'mediaDevices', { value: {}, configurable: true })
+  // Route real Fako output back to the synthetic mic with a speaker delay.
+  let ctx, echo
+  const resume = AudioContext.prototype.resume
+  AudioContext.prototype.resume = function () {
+    ctx = this
+    return resume.call(this)
+  }
   navigator.mediaDevices.getUserMedia = async () => {
-    const ctx = new AudioContext()
     const output = ctx.createMediaStreamDestination()
+    echo = ctx.createDelay()
+    echo.delayTime.value = 0.18
+    echo.connect(output)
     window.speak = async () => {
       const sound = await ctx.decodeAudioData(await (await fetch('/helen.wav')).arrayBuffer())
       const source = ctx.createBufferSource()
@@ -50,7 +76,10 @@ await page.addInitScript(() => {
   window.framesPlayed = 0
   const start = AudioBufferSourceNode.prototype.start
   AudioBufferSourceNode.prototype.start = function (...args) {
-    if (this.buffer.duration < 0.2) window.framesPlayed++
+    if (this.buffer.duration < 0.2) {
+      window.framesPlayed++
+      this.connect(echo)
+    }
     return start.apply(this, args)
   }
 })
@@ -91,7 +120,9 @@ try {
   const controls = page.getByRole('button', { name: 'Mute', exact: true })
   await page.locator('.controls,.message:not(.connecting)').first().waitFor()
   if (!(await controls.count())) throw Error(await page.locator('.message').innerText())
-  assert.equal(modelParts.size, 7, 'Expected both V3 graphs to load')
+  if (recovery) assert(blocked, 'The first worker request should have failed')
+  assert.equal(modelParts.length, 7, 'Expected one request per V3 graph part')
+  assert.equal(new Set(modelParts).size, 7)
   assert(await page.evaluate(() => crossOriginIsolated), 'Speech worker needs isolation for threading')
   await page.waitForFunction(() => window.framesPlayed > 8)
   await shot('call')
@@ -99,7 +130,12 @@ try {
   assert(await page.evaluate(() => !window.mic.getAudioTracks()[0].enabled))
   await page.getByText('Unmute', { exact: true }).click()
   await page.getByRole('button', { name: 'Captions' }).click()
-  await page.waitForTimeout(950)
+  const interrupt = page.getByRole('button', { name: 'Tap to interrupt' })
+  await interrupt.waitFor()
+  await interrupt.waitFor({ state: 'hidden', timeout: 45000 })
+  await page.waitForTimeout(1300)
+  assert.equal(sent, 0, 'Echo from the greeting must not cause a reply')
+  assert.match(await page.locator('.captions').innerText(), /\?/)
   await page.evaluate(() => window.speak())
   await page.waitForFunction(
     () => !!localStorage.getItem('turaco.helen.history.v1') || !!document.querySelector('.message'),
@@ -125,15 +161,24 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(350)
   await shot('mobile-call')
+  simulateUpdate = true
+  const update = page.getByRole('button', { name: 'Update', exact: true })
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  assert.equal(await update.count(), 0)
   await page.getByRole('button', { name: 'End call' }).click()
   assert(await page.evaluate(() => !window.mic.active))
-  await page.reload()
+  await update.waitFor({ timeout: 5000 })
+  await shot('update')
+  simulateUpdate = false
+  await Promise.all([page.waitForEvent('load'), update.click()])
+  await page.getByRole('button', { name: 'Call Helen', exact: true }).waitFor()
+  assert.equal(await update.count(), 0)
   await page.getByText('Call history').click()
   await page.locator('.records').waitFor({ timeout: 5000 })
   await shot('history')
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   busy = true
-  modelParts.clear()
+  modelParts.length = 0
   await page.getByRole('button', { name: 'Call Helen', exact: true }).click()
   await controls.waitFor()
   await page.getByRole('button', { name: 'Captions' }).click()
@@ -144,8 +189,10 @@ try {
   console.log('Return welcome', await page.locator('.captions').innerText())
   assert.match(await page.locator('.captions').innerText(), /turaco/i)
   assert.equal(sent, 2)
-  assert.equal(modelParts.size, 0, 'Redial should reuse cached V3 weights')
+  assert.equal(modelParts.length, 0, 'Redial should reuse cached V3 weights')
   await shot('welcome')
+  await interrupt.click()
+  await page.waitForTimeout(950)
   await page.evaluate(() => window.speak())
   await page.getByText('Helen is busy').waitFor({ timeout: 20000 })
   const notice = await page.locator('.message').innerText()

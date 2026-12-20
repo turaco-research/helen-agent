@@ -157,7 +157,7 @@ export function PanelDialog({ name, close }: { name: Panel; close: () => void })
               anything important.
             </p>
             <p>
-              Speak naturally and pause for a reply. You can interrupt Helen. Tap the captions icon if she
+              Wait for Helen to finish or tap to interrupt her. Tap the captions icon if she
               mishears you.
             </p>
             <p>Calls end after two minutes so more people can try Helen. You can call back anytime.</p>

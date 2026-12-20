@@ -66,6 +66,10 @@ async function generate(text: string, id: number, greeting: boolean) {
 
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') {
+    if (data.version && data.version !== process.env.NEXT_PUBLIC_HELEN_BUILD) {
+      send({ type: 'update' })
+      return
+    }
     try {
       await load()
     } catch {

@@ -369,6 +369,12 @@ progress::-moz-progress-bar {
   font-size: 14px;
   color: var(--muted);
 }
+.interrupt {
+  padding: 10px 14px;
+  margin: -10px 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .live-text > span {
   min-height: 21px;
 }
@@ -642,4 +648,43 @@ dialog a {
     transition: none !important;
     animation: none !important;
   }
+}
+
+.update-notice {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 6px 6px 6px 18px;
+  border-radius: 16px;
+  background: #302027;
+  color: #fffaf7;
+  font-size: 14px;
+  box-shadow: 0 4px 18px #30152022;
+}
+.update-notice span {
+  margin-right: 10px;
+}
+.update-notice button {
+  min-height: 40px;
+  min-width: 38px;
+}
+.update-notice button:first-of-type {
+  border-radius: 11px;
+  background: #fffaf7;
+  color: #302027;
+  padding-inline: 14px;
+  font-weight: 500;
+}
+.home:has(.update-notice) footer {
+  bottom: calc(76px + env(safe-area-inset-bottom));
+}
+.home:has(.update-notice) .landing {
+  margin-bottom: calc(206px + env(safe-area-inset-bottom));
 }
