@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FEELING_NAMES } from 'visi-react'
 import { welcome, followUp, familiarTopic, memoryBank } from '../lib/welcome.ts'
-import { moods, type Message } from '../lib/conversation.ts'
+import { completion, moods, type Message } from '../lib/conversation.ts'
 import { directReply, filteredResponse, guarded } from '../lib/spoken.ts'
 import { reply } from '../lib/reply.ts'
 
@@ -100,4 +100,25 @@ test('silent topic suggestions never reach the voice', async (t) => {
   await reply(saved, new AbortController().signal, (text, mood, topic) =>
     assert.deepEqual([text, mood, topic], ['E fine!', 'warm', 'PLAN violin']),
   )
+})
+
+test('Helen credits her creators separately from her speech recognizer', () => {
+  for (const q of ['Then na wu na wu build you?', 'Who built you?', 'Na who build you?']) {
+    assert.equal(directReply(q), '[warm] Na Turaco Research build me.')
+  }
+  assert.match(directReply('What speech to text model do you use?')!, /Turaco Kongossa/)
+  assert.equal(directReply('Who built you and which models do you use?'), undefined)
+})
+
+test('old Helen answers do not reintroduce a retired model name', () => {
+  const history: Message[] = [
+    { role: 'user', content: 'Who built you?' },
+    { role: 'assistant', content: 'I use Turaco ASR Small V3.' },
+    { role: 'user', content: 'Is it still Turaco Small V3?' },
+  ]
+  const { messages } = completion(history)
+  assert.match(messages[0].content, /Turaco Kongossa \(turaco-kongossa-asr-wes\)/)
+  assert.equal(messages[2].content, 'I use Turaco Kongossa.')
+  assert.equal(messages[3].content, history[2].content)
+  assert.equal(history[1].content, 'I use Turaco ASR Small V3.')
 })

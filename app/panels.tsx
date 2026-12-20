@@ -109,8 +109,7 @@ export function PanelDialog({ name, close }: { name: Panel; close: () => void })
             </p>
             <Sample />
             <p>
-              Turaco builds speech and language tools for African languages. Helen listens with Turaco ASR
-              Small V3 and speaks with Fako. Groq generates her replies.
+              Turaco builds speech and language tools for African languages. Helen listens with Turaco Kongossa and speaks with Fako. Groq generates her replies.
             </p>
             <p>
               Calls last two minutes. Your first call downloads about 460 MB. Your browser can reuse these
@@ -120,8 +119,8 @@ export function PanelDialog({ name, close }: { name: Panel; close: () => void })
               <a href={HUB + '/turaco-fako-tts-wes'}>
                 Fako voice <ArrowUpRight />
               </a>
-              <a href={HUB + '/turaco-asr-wes-small-v3'}>
-                ASR Small V3 <ArrowUpRight />
+              <a href={HUB + '/turaco-kongossa-asr-wes'}>
+                Turaco Kongossa <ArrowUpRight />
               </a>
               <a href={CODE}>
                 GitHub <ArrowUpRight />

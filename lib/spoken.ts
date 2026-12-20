@@ -10,6 +10,18 @@ const hosting =
 export function directReply(text: string) {
   if (hosting.test(text)) return privateReply
   if (
+    /^(?:then[ ,]+)?(?:na )?(?:(?:who|wu) na )?(?:who|wu) (?:bin )?(?:build|built|made|created|make) (?:you|helen)[.?! ]*$/i.test(
+      text.trim(),
+    )
+  )
+    return '[warm] Na Turaco Research build me.'
+  if (
+    /^(?:what|which) (?:speech[ -]to[ -]text|asr|transcription|speech recognition) model (?:do you use|are you using)[.?! ]*$/i.test(
+      text.trim(),
+    )
+  )
+    return '[warm] Na Turaco Kongossa I di use for turn weti you talk into text.'
+  if (
     /^(?:(?:hey|hello|hi|helen)[ ,!]+)*(?:who are you|what are you|who you be|weti(?:n)? (?:you be|be you)|who be helen|what is helen)(?:[ ,]+(?:helen|exactly|sef))?[.?! ]*$/i.test(
       text.trim(),
     )
