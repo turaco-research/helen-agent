@@ -688,3 +688,39 @@ dialog a {
 .home:has(.update-notice) .landing {
   margin-bottom: calc(206px + env(safe-area-inset-bottom));
 }
+
+/* Keep the lightweight portrait responsive on devices without WebGL. */
+@media (prefers-reduced-motion: no-preference) {
+  .fallback {
+    animation: breathe 4s ease-in-out infinite;
+    transition: transform 120ms ease-out;
+  }
+  .fallback[data-activity='speaking'] {
+    transform: translateY(calc(var(--volume, 0) * -5%)) rotate(calc(var(--volume, 0) * 4deg));
+  }
+  .fallback[data-activity='thinking'] {
+    transform: translateY(-4%) rotate(-9deg);
+  }
+  .fallback[data-activity='hearing'] {
+    transform: rotate(7deg) scale(1.05);
+  }
+  .fallback i {
+    animation: blink 5.2s ease-in-out infinite;
+  }
+}
+@keyframes breathe {
+  50% {
+    translate: 0 -3%;
+  }
+}
+@keyframes blink {
+  0%,
+  91%,
+  97%,
+  100% {
+    scale: 1;
+  }
+  94% {
+    scale: 1 0.08;
+  }
+}

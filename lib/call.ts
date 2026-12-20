@@ -56,8 +56,8 @@ export class Call {
   constructor(update: (view: View) => void) {
     this.update = update
   }
-  get level() {
-    return this.player?.level ?? 0
+  get playbackRms() {
+    return this.player?.rms ?? 0
   }
 
   private patch(change: Partial<View>) {

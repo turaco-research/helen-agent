@@ -4,7 +4,7 @@ export class StreamPlayer {
   private next = 0
   private context: AudioContext
   private meter: AnalyserNode
-  private wave = new Float32Array(512)
+  private wave = new Float32Array(1024)
   onDrained = () => {}
 
   constructor(context: AudioContext) {
@@ -17,11 +17,11 @@ export class StreamPlayer {
   get queuedSeconds() {
     return Math.max(0, this.next - this.context.currentTime)
   }
-  get level() {
+  get rms() {
     this.meter.getFloatTimeDomainData(this.wave)
     let sum = 0
     for (const value of this.wave) sum += value * value
-    return Math.min(1, Math.sqrt(sum / this.wave.length) * 7)
+    return Math.sqrt(sum / this.wave.length)
   }
 
   enqueue(pcm: Float32Array<ArrayBuffer>, sampleRate: number) {
@@ -36,7 +36,12 @@ export class StreamPlayer {
     node.onended = () => {
       this.nodes.delete(node)
       node.disconnect()
-      if (!this.nodes.size) this.onDrained()
+      if (!this.nodes.size) {
+        // The last ended event can arrive before currentTime reaches the
+        // fractional scheduled end. Nothing is left to wake settle() again.
+        this.next = 0
+        this.onDrained()
+      }
     }
     node.start(start)
   }

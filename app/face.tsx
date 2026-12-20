@@ -1,21 +1,8 @@
 'use client'
-import { useState, useEffect, type RefObject } from 'react'
-import { Visi, createVisi, type AccentName } from 'visi-react'
+import { useState, useEffect, useEffectEvent, useRef, type RefObject } from 'react'
+import { Visi, createVisi } from 'visi-react'
 import type { Call, View } from '../lib/call'
-
-const gestures: Record<View['mood'], AccentName> = {
-  calm: 'soft-nod',
-  warm: 'small-beat',
-  curious: 'tilt',
-  unsure: 'glance',
-  delighted: 'body-lift',
-  startled: 'take',
-  angry: 'hard-nod',
-  deflated: 'look-away',
-  docile: 'soft-nod',
-  disdainful: 'shake',
-  neutral: 'small-beat',
-}
+import { SpeechMotion } from '../lib/speech-motion'
 
 export default function Face({
   view,
@@ -31,54 +18,83 @@ export default function Face({
       figure: 'sprout',
       restingMood: 'warm',
       spikiness: 0.06,
-      followPointer: preview,
+      followPointer: true,
       ballWhileWorking: false,
     }),
   )
+  const fallback = useRef<HTMLDivElement>(null)
   const [supported, setSupported] = useState<boolean>()
   useEffect(() => {
     const gl = document.createElement('canvas').getContext('webgl')
     setSupported(Boolean(gl))
     gl?.getExtension('WEBGL_lose_context')?.loseContext()
   }, [])
+
+  const phase = preview ? 'idle' : view.phase
+  const speaking = phase === 'speaking'
+  const mood = speaking
+    ? view.mood
+    : phase === 'thinking'
+      ? 'curious'
+      : view.muted
+        ? 'calm'
+        : phase === 'listening' && view.detail
+          ? 'unsure'
+          : 'warm'
   useEffect(() => {
-    if (view.phase === 'speaking') {
+    visi.feel(mood, { over: 0.38 })
+  }, [visi, mood])
+
+  // Read the latest phrase without restarting the rhythm on a new caption,
+  // emotion, timer tick or microphone mute.
+  const animateSpeech = useEffectEvent((motion: SpeechMotion, now: number) => {
+    const beat = motion.sample(now, call.current?.playbackRms ?? 0, view.mood, view.caption.endsWith('?'))
+    visi.voice(motion.level)
+    if (beat) visi.accent(beat.kind, { size: beat.size })
+    fallback.current?.style.setProperty('--volume', String(motion.level))
+  })
+
+  const activity = speaking ? 'speaking' : view.muted ? 'idle' : phase
+  useEffect(() => {
+    if (activity === 'speaking') {
       visi.speak()
-      visi.feel(view.mood, { over: 0.4, settleMotion: true })
-      visi.accent(gestures[view.mood], { size: 0.6 })
+      visi.voice(0)
+      const motion = new SpeechMotion()
       let frame = 0
-      const meter = () => {
-        visi.voice(call.current?.level ?? 0)
+      const meter = (now: number) => {
+        animateSpeech(motion, now)
         frame = requestAnimationFrame(meter)
       }
-      meter()
+      frame = requestAnimationFrame(meter)
       return () => {
         cancelAnimationFrame(frame)
         visi.voice(null)
+        fallback.current?.style.removeProperty('--volume')
       }
     }
-    if (view.phase === 'thinking') {
-      visi.think()
-      visi.feel('curious')
-    } else if (view.phase === 'hearing') {
+    if (activity === 'thinking') visi.think()
+    else if (activity === 'hearing' || activity === 'listening') {
       visi.listen()
-      visi.feel('warm')
-      visi.accent('soft-nod', { size: 0.75 })
-    } else if (view.phase === 'listening' && !view.muted) {
-      visi.listen()
-      visi.feel(view.detail ? 'unsure' : 'warm')
-    } else {
-      visi.idle()
-      visi.feel(view.muted ? 'calm' : 'warm')
-    }
-  }, [visi, view.phase, view.muted, view.mood, view.detail, call])
+      const hearing = activity === 'hearing'
+      let count = 0
+      let timer: number
+      const acknowledge = () => {
+        const nod = hearing && count % 2 === 0
+        visi.accent(nod ? 'soft-nod' : count % 3 === 0 ? 'glance' : 'tilt', { size: hearing ? 1.35 : 0.9 })
+        count++
+        timer = window.setTimeout(acknowledge, (hearing ? 2300 : 4900) + Math.random() * 1400)
+      }
+      timer = window.setTimeout(acknowledge, hearing ? 280 : 3600)
+      return () => clearTimeout(timer)
+    } else visi.idle()
+  }, [visi, activity])
 
   return (
     <div className="portrait" aria-hidden="true">
       {supported ? (
         <Visi visi={visi} label="Helen" />
       ) : (
-        <div className="fallback">
+        <div ref={fallback} className="fallback" data-activity={activity}>
           <i />
           <i />
         </div>
